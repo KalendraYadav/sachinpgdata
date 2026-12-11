@@ -22,6 +22,7 @@ import {
   formatRent,
   pgDetailsSchema,
   roomInputSchema,
+  uuidSchema,
   validateImageFile,
   validateVideoFile,
 } from '@/lib/validations/collection';
@@ -319,5 +320,11 @@ describe('Admin authentication & rate limiter', () => {
     expect(checkRateLimit(key, 2, 10_000).allowed).toBe(true);
     expect(checkRateLimit(key, 2, 10_000).allowed).toBe(true);
     expect(checkRateLimit(key, 2, 10_000).allowed).toBe(false);
+  });
+
+  it('validates building UUIDs strictly to block invalid or path-traversal identifiers', () => {
+    expect(uuidSchema.safeParse('11111111-1111-4111-8111-111111111111').success).toBe(true);
+    expect(uuidSchema.safeParse('../submissions').success).toBe(false);
+    expect(uuidSchema.safeParse('not-a-uuid').success).toBe(false);
   });
 });

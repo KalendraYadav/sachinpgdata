@@ -17,6 +17,7 @@ import {
   createPgManifest,
   createSignedMediaBatchUrls,
   createSignedUploadForRoom,
+  deletePgBuildingAdmin,
   deleteRoom,
   listAllSubmissionsAdmin,
   readPgManifest,
@@ -251,5 +252,128 @@ describe.skipIf(!enabled)('PG collection public-to-admin storage workflow on rea
     // Delete room cleans up media
     const afterDelete = await deleteRoom(created.pgId, created.editToken, roomId);
     expect(afterDelete.rooms).toHaveLength(0);
+  });
+
+  it('permanently deletes a building and all its storage media without affecting other buildings', async () => {
+    const emptyLocation = {
+      latitude: null,
+      longitude: null,
+      formattedAddress: '',
+      placeId: '',
+      googleMapsUrl: '',
+      method: null,
+      accuracyMeters: null,
+    };
+
+    const target = await createPgManifest({
+      pgName: 'Maa Jagdamba Delete Test Building',
+      pgCategory: 'Boys PG',
+      buildingName: 'Block Delete-1',
+      address: 'Delete Test Road, Greater Noida',
+      location: emptyLocation,
+      commonFacilities: ['Wi-Fi'],
+    });
+    createdPgIds.push(target.pgId);
+
+    const survivor = await createPgManifest({
+      pgName: 'Maa Jagdamba Survivor Building',
+      pgCategory: 'Both (Boys & Girls)',
+      buildingName: 'Block Keep-1',
+      address: 'Survivor Road, Greater Noida',
+      location: emptyLocation,
+      commonFacilities: ['RO Water Purifier'],
+    });
+    createdPgIds.push(survivor.pgId);
+
+    const roomId = crypto.randomUUID();
+    const signedPhoto = await createSignedUploadForRoom({
+      pgId: target.pgId,
+      editToken: target.editToken,
+      roomId,
+      kind: 'photo',
+      filename: 'del-photo.png',
+      mimeType: 'image/png',
+      fileSize: PNG.length,
+    });
+    await svc!.storage.from(COLLECTION_BUCKET).uploadToSignedUrl(
+      signedPhoto.path,
+      signedPhoto.token,
+      new Blob([PNG], { type: 'image/png' }),
+      { contentType: 'image/png' },
+    );
+
+    const signedVideo = await createSignedUploadForRoom({
+      pgId: target.pgId,
+      editToken: target.editToken,
+      roomId,
+      kind: 'video',
+      filename: 'del-video.mp4',
+      mimeType: 'video/mp4',
+      fileSize: FAKE_MP4.length,
+    });
+    await svc!.storage.from(COLLECTION_BUCKET).uploadToSignedUrl(
+      signedVideo.path,
+      signedVideo.token,
+      new Blob([FAKE_MP4], { type: 'video/mp4' }),
+      { contentType: 'video/mp4' },
+    );
+
+    await upsertRoom(target.pgId, target.editToken, roomId, {
+      roomNumber: 'D-101',
+      occupancy: 'Single Sharing',
+      facilities: {
+        attachedWashroom: 'Yes',
+        tableAndChair: 'Available',
+        bed: 'Available',
+        almirah: 'Available',
+        cooler: 'Not Available',
+        fan: 'Available',
+      },
+      monthlyRent: { range: '9000-10000', manualAmount: null, currency: 'INR' },
+      photos: [
+        {
+          id: signedPhoto.mediaId,
+          kind: 'photo',
+          storagePath: signedPhoto.path,
+          originalFilename: 'del-photo.png',
+          mimeType: 'image/png',
+          fileSize: PNG.length,
+          uploadedAt: new Date().toISOString(),
+        },
+      ],
+      video: {
+        id: signedVideo.mediaId,
+        kind: 'video',
+        storagePath: signedVideo.path,
+        originalFilename: 'del-video.mp4',
+        mimeType: 'video/mp4',
+        fileSize: FAKE_MP4.length,
+        durationSec: 20,
+        uploadedAt: new Date().toISOString(),
+      },
+    });
+
+    // Also place an unreferenced orphan file under the target building's media folder
+    const orphanPath = `media/${target.pgId}/${roomId}/orphan.png`;
+    await svc!.storage.from(COLLECTION_BUCKET).upload(orphanPath, PNG, { contentType: 'image/png' });
+
+    // Wrong confirmation name must reject and leave everything intact
+    await expect(deletePgBuildingAdmin(target.pgId, 'Wrong Name')).rejects.toThrow(ValidationError);
+    expect(await readPgManifest(target.pgId)).not.toBeNull();
+
+    // Exact confirmation name removes manifest + all media + orphan files
+    const result = await deletePgBuildingAdmin(target.pgId, 'Maa Jagdamba Delete Test Building');
+    expect(result.deletedMediaCount).toBe(3);
+
+    expect(await readPgManifest(target.pgId)).toBeNull();
+    const mediaFolderAfter = await svc!.storage.from(COLLECTION_BUCKET).list(`media/${target.pgId}`);
+    expect(mediaFolderAfter.data ?? []).toHaveLength(0);
+    const roomFolderAfter = await svc!.storage.from(COLLECTION_BUCKET).list(`media/${target.pgId}/${roomId}`);
+    expect(roomFolderAfter.data ?? []).toHaveLength(0);
+
+    // Survivor building remains completely intact
+    const survivorAfter = await readPgManifest(survivor.pgId);
+    expect(survivorAfter).not.toBeNull();
+    expect(survivorAfter?.pgName).toBe('Maa Jagdamba Survivor Building');
   });
 });

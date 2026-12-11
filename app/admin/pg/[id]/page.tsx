@@ -7,6 +7,7 @@ import {
   FileDownloadLink,
   ZipDownloadButton,
 } from '@/components/admin/AdminExtractionPanel';
+import { DeleteBuildingButton } from '@/components/admin/DeleteBuildingButton';
 import { AdminHeader } from '@/components/admin/AdminHeader';
 import { AdminRoomDirectory } from '@/components/admin/AdminRoomDirectory';
 import { Card, PageHeader } from '@/components/ui/misc';
@@ -77,6 +78,13 @@ export default async function AdminPgDetailPage({ params }: { params: Promise<{ 
                 {pg.status === 'submitted' ? 'Submitted' : 'Draft'}
               </span>
             </span>
+          }
+          actions={
+            <DeleteBuildingButton
+              pgId={pg.id}
+              pgName={pg.pgName}
+              buildingName={pg.buildingName}
+            />
           }
         />
 

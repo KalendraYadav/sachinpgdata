@@ -198,6 +198,13 @@ export class ValidationError extends Error {
   }
 }
 
+export class NotFoundError extends Error {
+  constructor(message = 'PG building not found.') {
+    super(message);
+    this.name = 'NotFoundError';
+  }
+}
+
 export async function updatePgDetails(
   pgId: string,
   editToken: string,
@@ -484,4 +491,95 @@ export async function createSignedMediaBatchUrls(
     }
   }
   return { files, missing };
+}
+
+async function listAllObjectsInPrefix(sb: SupabaseClient, prefix: string, depth = 0): Promise<string[]> {
+  const paths: string[] = [];
+  let offset = 0;
+  const limit = 1000;
+  while (true) {
+    const { data, error } = await sb.storage.from(COLLECTION_BUCKET).list(prefix, { limit, offset });
+    if (error) throw new Error(`Could not list storage objects under "${prefix}": ${error.message}`);
+    const entries = data ?? [];
+    for (const item of entries) {
+      if (!item.name || item.name === '.emptyFolderPlaceholder') continue;
+      const full = prefix ? `${prefix}/${item.name}` : item.name;
+      if (item.id === null) {
+        if (depth < 5) {
+          paths.push(...(await listAllObjectsInPrefix(sb, full, depth + 1)));
+        }
+      } else {
+        paths.push(full);
+      }
+    }
+    if (entries.length < limit) break;
+    offset += limit;
+  }
+  return paths;
+}
+
+/**
+ * Permanently deletes a PG building: all media objects under `media/<pgId>/` first
+ * (verifying none remain), and only then deletes `submissions/<pgId>.json`.
+ */
+export async function deletePgBuildingAdmin(
+  pgId: string,
+  confirmName: string,
+): Promise<{ deletedMediaCount: number }> {
+  return withPgLock(pgId, async () => {
+    await ensureCollectionBucket();
+    const manifest = await readPgManifest(pgId);
+    if (!manifest) throw new NotFoundError('PG building not found.');
+
+    if (confirmName.trim() !== manifest.pgName.trim()) {
+      throw new ValidationError('Entered building name does not match the PG name.');
+    }
+
+    const sb = requireAdminStorage();
+    const buildingMediaPrefix = `${MEDIA_PREFIX}/${pgId}/`;
+    const listedPaths = await listAllObjectsInPrefix(sb, `${MEDIA_PREFIX}/${pgId}`);
+
+    const candidatePaths = new Set<string>();
+    for (const p of listedPaths) {
+      if (p.startsWith(buildingMediaPrefix) && !p.includes('..')) candidatePaths.add(p);
+    }
+    for (const room of manifest.rooms) {
+      for (const photo of room.photos) {
+        if (photo.storagePath.startsWith(buildingMediaPrefix) && !photo.storagePath.includes('..')) {
+          candidatePaths.add(photo.storagePath);
+        }
+      }
+      if (
+        room.video &&
+        room.video.storagePath.startsWith(buildingMediaPrefix) &&
+        !room.video.storagePath.includes('..')
+      ) {
+        candidatePaths.add(room.video.storagePath);
+      }
+    }
+
+    const allMediaPaths = [...candidatePaths];
+    for (let i = 0; i < allMediaPaths.length; i += 100) {
+      const chunk = allMediaPaths.slice(i, i + 100);
+      const { error: rmErr } = await sb.storage.from(COLLECTION_BUCKET).remove(chunk);
+      if (rmErr) {
+        throw new Error(`Failed to delete building media from storage: ${rmErr.message}`);
+      }
+    }
+
+    // Verify no orphaned media objects remain for this building before removing the manifest
+    const remaining = await listAllObjectsInPrefix(sb, `${MEDIA_PREFIX}/${pgId}`);
+    if (remaining.length > 0) {
+      throw new Error(
+        `${remaining.length} media file(s) could not be deleted from storage. Building was not removed; please retry.`,
+      );
+    }
+
+    const { error: manifestErr } = await sb.storage.from(COLLECTION_BUCKET).remove([manifestPath(pgId)]);
+    if (manifestErr) {
+      throw new Error(`Media deleted, but failed to delete building record: ${manifestErr.message}`);
+    }
+
+    return { deletedMediaCount: allMediaPaths.length };
+  });
 }
