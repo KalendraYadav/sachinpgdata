@@ -1,0 +1,16 @@
+# For local development with the Supabase CLI (`supabase start`). For a hosted project, set the same options in the dashboard.
+project_id = "maa-jagdamba-pg"
+
+[auth]
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/auth/callback"]
+# No public sign-up: owners are invited / pre-created, admins are created with scripts/create-admin.mjs
+enable_signup = false
+minimum_password_length = 8
+
+[auth.email]
+enable_signup = false
+enable_confirmations = true
+
+[storage]
+file_size_limit = "15MiB"

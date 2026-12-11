@@ -1,0 +1,2 @@
+-- Intentionally empty. The application never ships fake data.
+-- Create accounts with scripts/create-admin.mjs and scripts/create-owner.mjs.
