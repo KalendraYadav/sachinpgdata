@@ -21,6 +21,7 @@ import type {
 
 const DEFAULT_FACILITIES: RoomFacilities = {
   attachedWashroom: 'No',
+  ac: 'No AC',
   tableAndChair: 'Not Available',
   bed: 'Available',
   almirah: 'Available',
@@ -43,7 +44,10 @@ export function RoomForm({
   const [roomId, setRoomId] = useState<string>(() => initialRoom?.id ?? crypto.randomUUID());
   const [roomNumber, setRoomNumber] = useState(initialRoom?.roomNumber ?? '');
   const [occupancy, setOccupancy] = useState<OccupancyType>(initialRoom?.occupancy ?? 'Double Sharing');
-  const [facilities, setFacilities] = useState<RoomFacilities>(initialRoom?.facilities ?? DEFAULT_FACILITIES);
+  const [facilities, setFacilities] = useState<RoomFacilities>({
+    ...DEFAULT_FACILITIES,
+    ...initialRoom?.facilities,
+  });
   const [rentRange, setRentRange] = useState<RentRangeKey>(initialRoom?.monthlyRent.range ?? '7000-8000');
   const [manualRent, setManualRent] = useState<string>(
     initialRoom?.monthlyRent.manualAmount ? String(initialRoom.monthlyRent.manualAmount) : '',

@@ -32,12 +32,16 @@ export function exportRoomToJson(pg: PublicPgSubmission, room: PgRoom): string {
 }
 
 export function exportAllToJson(pgs: PublicPgSubmission[]): string {
+  const totalMainBuildingPhotographs = pgs.reduce((s, p) => s + (p.buildingPhotos?.length ?? 0), 0);
+  const totalRoomPhotographs = pgs.reduce((s, p) => s + p.rooms.reduce((rs, r) => rs + r.photos.length, 0), 0);
   return JSON.stringify(
     {
       exportedAt: new Date().toISOString(),
       totalBuildings: pgs.length,
       totalRooms: pgs.reduce((s, p) => s + p.rooms.length, 0),
-      totalPhotographs: pgs.reduce((s, p) => s + p.rooms.reduce((rs, r) => rs + r.photos.length, 0), 0),
+      totalMainBuildingPhotographs,
+      totalRoomPhotographs,
+      totalPhotographs: totalMainBuildingPhotographs + totalRoomPhotographs,
       totalVideos: pgs.reduce((s, p) => s + p.rooms.reduce((rs, r) => rs + (r.video ? 1 : 0), 0), 0),
       buildings: pgs,
     },
@@ -61,6 +65,9 @@ export function pgDetailsCsv(pgs: PublicPgSubmission[]): string {
     'place_id',
     'google_maps_url',
     'common_facilities',
+    'main_building_photo_count',
+    'main_building_photo_filenames',
+    'main_building_photo_paths',
     'room_count',
     'progress_percent',
     'status',
@@ -68,27 +75,33 @@ export function pgDetailsCsv(pgs: PublicPgSubmission[]): string {
     'updated_at',
     'submitted_at',
   ];
-  const rows = pgs.map((p) => [
-    p.id,
-    p.pgName,
-    p.pgCategory ?? '',
-    p.buildingName,
-    p.address,
-    p.location.method ?? '',
-    p.location.accuracyMeters ?? '',
-    p.location.latitude,
-    p.location.longitude,
-    p.location.formattedAddress,
-    p.location.placeId,
-    p.location.googleMapsUrl,
-    p.commonFacilities.join('; '),
-    p.rooms.length,
-    computePgProgress(p),
-    p.status,
-    p.createdAt,
-    p.updatedAt,
-    p.submittedAt,
-  ]);
+  const rows = pgs.map((p) => {
+    const buildingPhotos = p.buildingPhotos ?? [];
+    return [
+      p.id,
+      p.pgName,
+      p.pgCategory ?? '',
+      p.buildingName,
+      p.address,
+      p.location.method ?? '',
+      p.location.accuracyMeters ?? '',
+      p.location.latitude,
+      p.location.longitude,
+      p.location.formattedAddress,
+      p.location.placeId,
+      p.location.googleMapsUrl,
+      p.commonFacilities.join('; '),
+      buildingPhotos.length,
+      buildingPhotos.map((m) => m.originalFilename).join('; '),
+      buildingPhotos.map((m) => m.storagePath).join('; '),
+      p.rooms.length,
+      computePgProgress(p),
+      p.status,
+      p.createdAt,
+      p.updatedAt,
+      p.submittedAt,
+    ];
+  });
   return toCsv(headers, rows);
 }
 
@@ -105,6 +118,7 @@ export function roomsDetailsCsv(pgs: PublicPgSubmission[]): string {
     'rent_range',
     'manual_rent_inr',
     'attached_washroom',
+    'ac',
     'table_and_chair',
     'bed',
     'almirah',
@@ -129,6 +143,7 @@ export function roomsDetailsCsv(pgs: PublicPgSubmission[]): string {
       r.monthlyRent.range,
       r.monthlyRent.manualAmount,
       r.facilities.attachedWashroom,
+      r.facilities.ac ?? 'Not provided',
       r.facilities.tableAndChair,
       r.facilities.bed,
       r.facilities.almirah,
@@ -165,6 +180,7 @@ export function formatPgCopyText(pg: PublicPgSubmission): string {
       : 'Coordinates: Not provided',
     `Google Maps Link: ${maps}`,
     `Common Facilities: ${pg.commonFacilities.length ? pg.commonFacilities.join(', ') : 'None listed'}`,
+    `Main Building Photos: ${(pg.buildingPhotos ?? []).length} uploaded${(pg.buildingPhotos ?? []).length ? ` (${(pg.buildingPhotos ?? []).map((p) => p.originalFilename).join(', ')})` : ''}`,
     `Total Rooms: ${pg.rooms.length}`,
     `Status: ${pg.status === 'submitted' ? 'Submitted' : 'Draft'}`,
     `Created: ${formatDate(pg.createdAt, true)}`,
@@ -172,6 +188,22 @@ export function formatPgCopyText(pg: PublicPgSubmission): string {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+export function formatBuildingPhotosCopyText(pg: PublicPgSubmission): string {
+  const photos = pg.buildingPhotos ?? [];
+  if (photos.length === 0) {
+    return `${pg.pgName} (${pg.buildingName || 'Building'}): No main building photographs uploaded.`;
+  }
+  return [
+    `PG Name: ${pg.pgName}`,
+    `Building / Location: ${pg.buildingName || 'Not provided'}`,
+    `Main Building Photographs (${photos.length}):`,
+    ...photos.map(
+      (p, idx) =>
+        `  ${idx + 1}. ${p.originalFilename} (${p.mimeType}, ${p.fileSize} bytes) — ${p.storagePath}`,
+    ),
+  ].join('\n');
 }
 
 export function formatRoomCopyText(room: PgRoom, context?: { pgName?: string; buildingName?: string }): string {
@@ -182,6 +214,7 @@ export function formatRoomCopyText(room: PgRoom, context?: { pgName?: string; bu
     `Occupancy: ${room.occupancy}`,
     `Monthly Rent: ${formatRent(room.monthlyRent)} (${room.monthlyRent.currency})`,
     `Attached Washroom: ${room.facilities.attachedWashroom}`,
+    `AC: ${room.facilities.ac ?? 'Not provided'}`,
     `Table and Chair: ${room.facilities.tableAndChair}`,
     `Bed: ${room.facilities.bed}`,
     `Almirah: ${room.facilities.almirah}`,
@@ -215,6 +248,21 @@ function extFromItem(mimeType: string, originalFilename: string, fallback: strin
   return m?.[1] ?? fallback;
 }
 
+function appendBuildingPhotosToZip(
+  photosDir: string,
+  pg: PublicPgSubmission,
+  mediaItems: ZipManifestSpec['mediaItems'],
+) {
+  (pg.buildingPhotos ?? []).forEach((photo, idx) => {
+    const ext = extFromItem(photo.mimeType, photo.originalFilename, 'jpg');
+    mediaItems.push({
+      path: `${photosDir}/Photo-${idx + 1}.${ext}`,
+      storagePath: photo.storagePath,
+      size: photo.fileSize,
+    });
+  });
+}
+
 function appendBuildingToZip(
   baseDir: string,
   pg: PublicPgSubmission,
@@ -224,6 +272,7 @@ function appendBuildingToZip(
   textFiles.push({ path: `${baseDir}/Building-Details.json`, content: exportPgToJson(pg) });
   textFiles.push({ path: `${baseDir}/Building-Details.csv`, content: `\uFEFF${pgDetailsCsv([pg])}` });
   textFiles.push({ path: `${baseDir}/Rooms-Details.csv`, content: `\uFEFF${roomsDetailsCsv([pg])}` });
+  appendBuildingPhotosToZip(`${baseDir}/Main-Building-Photos`, pg, mediaItems);
 
   for (const room of pg.rooms) {
     const roomDir = `${baseDir}/Room-${safeName(room.roomNumber, room.id.slice(0, 6))}`;
@@ -245,6 +294,17 @@ function appendBuildingToZip(
       });
     }
   }
+}
+
+export function buildBuildingPhotosZipSpec(pg: PublicPgSubmission): ZipManifestSpec {
+  const buildingSlug = safeName(pg.pgName, 'Maa-Jagdamba-PG');
+  const photosDir = 'Main-Building-Photos';
+  const textFiles: ZipManifestSpec['textFiles'] = [
+    { path: `${photosDir}/Building-Details.json`, content: exportPgToJson(pg) },
+  ];
+  const mediaItems: ZipManifestSpec['mediaItems'] = [];
+  appendBuildingPhotosToZip(photosDir, pg, mediaItems);
+  return { zipFilename: `Building-${buildingSlug}-Main-Photos.zip`, textFiles, mediaItems };
 }
 
 export function buildPgZipSpec(pg: PublicPgSubmission): ZipManifestSpec {

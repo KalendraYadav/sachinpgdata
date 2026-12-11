@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ALLOWED_IMAGE_TYPES,
   ALLOWED_VIDEO_TYPES,
+  MAX_BUILDING_PHOTOS,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_MB,
   MAX_VIDEO_BYTES,
@@ -38,50 +39,6 @@ export const locationSchema = z.object({
   accuracyMeters: z.number().min(0).max(100_000).nullable().default(null),
 });
 
-export const pgDetailsSchema = z
-  .object({
-    pgName: z.string().trim().min(1, 'Enter the PG name').max(150),
-    pgCategory: z
-      .enum(PG_CATEGORY_OPTIONS as [PgCategory, ...PgCategory[]], {
-        message: 'Select who can stay at this PG',
-      }),
-    buildingName: z.string().trim().min(1, 'Enter the building or location name').max(150),
-    address: safeShortText(600),
-    location: locationSchema,
-    commonFacilities: z.array(z.string().trim().min(1).max(80)).max(30),
-  })
-  .superRefine((data, ctx) => {
-    const hasConfirmedCoords =
-      data.location.latitude !== null &&
-      data.location.longitude !== null &&
-      data.location.method !== null;
-    if (!hasConfirmedCoords && !data.address.trim()) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['address'],
-        message: 'Detect and confirm the building location using GPS, or enter the address manually.',
-      });
-    }
-  });
-
-export type PgDetailsInput = z.infer<typeof pgDetailsSchema>;
-
-export const pgDraftPatchSchema = pgDetailsSchema.extend({
-  expectedVersion: z.number().int().positive(),
-  status: z.enum(['draft', 'submitted']).optional(),
-});
-
-export const rentRangeSchema = z.enum(['6000-7000', '7000-8000', '8000-9000', '9000-10000', '10000-11000', 'manual']);
-
-export const roomFacilitiesSchema = z.object({
-  attachedWashroom: z.enum(['Yes', 'No']),
-  tableAndChair: z.enum(['Available', 'Not Available']),
-  bed: z.enum(['Available', 'Not Available']),
-  almirah: z.enum(['Available', 'Not Available']),
-  cooler: z.enum(['Available', 'Not Available']),
-  fan: z.enum(['Available', 'Not Available']),
-});
-
 export const mediaItemSchema = z.object({
   id: uuidSchema,
   kind: z.enum(['photo', 'video']),
@@ -112,6 +69,55 @@ export const mediaItemSchema = z.object({
   }
 });
 
+export const pgDetailsSchema = z
+  .object({
+    pgName: z.string().trim().min(1, 'Enter the PG name').max(150),
+    pgCategory: z
+      .enum(PG_CATEGORY_OPTIONS as [PgCategory, ...PgCategory[]], {
+        message: 'Select who can stay at this PG',
+      }),
+    buildingName: z.string().trim().min(1, 'Enter the building or location name').max(150),
+    address: safeShortText(600),
+    location: locationSchema,
+    commonFacilities: z.array(z.string().trim().min(1).max(80)).max(30),
+    buildingPhotos: z
+      .array(mediaItemSchema.refine((m) => m.kind === 'photo', 'Invalid building photo entry'))
+      .max(MAX_BUILDING_PHOTOS, `Maximum ${MAX_BUILDING_PHOTOS} main building photos allowed`)
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasConfirmedCoords =
+      data.location.latitude !== null &&
+      data.location.longitude !== null &&
+      data.location.method !== null;
+    if (!hasConfirmedCoords && !data.address.trim()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['address'],
+        message: 'Detect and confirm the building location using GPS, or enter the address manually.',
+      });
+    }
+  });
+
+export type PgDetailsInput = z.infer<typeof pgDetailsSchema>;
+
+export const pgDraftPatchSchema = pgDetailsSchema.extend({
+  expectedVersion: z.number().int().positive(),
+  status: z.enum(['draft', 'submitted']).optional(),
+});
+
+export const rentRangeSchema = z.enum(['6000-7000', '7000-8000', '8000-9000', '9000-10000', '10000-11000', 'manual']);
+
+export const roomFacilitiesSchema = z.object({
+  attachedWashroom: z.enum(['Yes', 'No']),
+  ac: z.enum(['AC', 'No AC']).default('No AC'),
+  tableAndChair: z.enum(['Available', 'Not Available']),
+  bed: z.enum(['Available', 'Not Available']),
+  almirah: z.enum(['Available', 'Not Available']),
+  cooler: z.enum(['Available', 'Not Available']),
+  fan: z.enum(['Available', 'Not Available']),
+});
+
 export const roomInputSchema = z.object({
   roomNumber: z.string().trim().min(1, 'Enter the room number').max(40),
   occupancy: z.enum(OCCUPANCY_OPTIONS as [string, ...string[]]),
@@ -131,16 +137,27 @@ export const roomInputSchema = z.object({
 
 export type RoomInput = z.infer<typeof roomInputSchema>;
 
-export const signUploadSchema = z.object({
-  pgId: uuidSchema,
-  editToken: z.string().trim().min(16).max(200),
-  roomId: uuidSchema,
-  kind: z.enum(['photo', 'video']),
-  filename: z.string().trim().min(1).max(255),
-  mimeType: z.string().trim().min(3).max(80),
-  fileSize: z.number().int().positive(),
-  durationSec: z.number().min(0).max(600).nullable().optional(),
-});
+export const signUploadSchema = z
+  .object({
+    pgId: uuidSchema,
+    editToken: z.string().trim().min(16).max(200),
+    scope: z.enum(['room', 'building']).optional().default('room'),
+    roomId: uuidSchema.optional(),
+    kind: z.enum(['photo', 'video']),
+    filename: z.string().trim().min(1).max(255),
+    mimeType: z.string().trim().min(3).max(80),
+    fileSize: z.number().int().positive(),
+    durationSec: z.number().min(0).max(600).nullable().optional(),
+    replacing: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.scope === 'room' && !data.roomId) {
+      ctx.addIssue({ code: 'custom', path: ['roomId'], message: 'Room identifier is required.' });
+    }
+    if (data.scope === 'building' && data.kind !== 'photo') {
+      ctx.addIssue({ code: 'custom', path: ['kind'], message: 'Only photographs are allowed for the main building.' });
+    }
+  });
 
 export function validateImageFile(file: { name: string; type: string; size: number }): string | null {
   const lower = file.name.toLowerCase();

@@ -4,17 +4,19 @@ import { Download, Expand, X } from 'lucide-react';
 import { formatBytes } from '@/lib/utils';
 import type { RoomMediaWithUrl } from '@/types/collection';
 
-export function RoomPhotoGallery({
-  roomNumber,
+export function PhotoGallery({
+  labelPrefix,
+  emptyText,
   photos,
 }: {
-  roomNumber: string;
+  labelPrefix: string;
+  emptyText: string;
   photos: RoomMediaWithUrl[];
 }) {
   const [activePhoto, setActivePhoto] = useState<RoomMediaWithUrl | null>(null);
 
   if (photos.length === 0) {
-    return <p className="text-sm text-neutral-500">No photographs uploaded for Room {roomNumber}.</p>;
+    return <p className="text-sm text-neutral-500">{emptyText}</p>;
   }
 
   return (
@@ -28,11 +30,11 @@ export function RoomPhotoGallery({
                   type="button"
                   onClick={() => setActivePhoto(photo)}
                   className="group relative block size-full text-left"
-                  aria-label={`View Room ${roomNumber} Photo ${idx + 1} full screen`}
+                  aria-label={`View ${labelPrefix} Photo ${idx + 1} full screen`}
                 >
                   <img
                     src={photo.url}
-                    alt={`Room ${roomNumber} photo ${idx + 1}: ${photo.originalFilename}`}
+                    alt={`${labelPrefix} photo ${idx + 1}: ${photo.originalFilename}`}
                     className="size-full object-cover transition-transform group-hover:scale-[1.01]"
                   />
                   <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white">
@@ -44,7 +46,7 @@ export function RoomPhotoGallery({
                 <div className="grid size-full place-items-center text-sm text-neutral-500">Preview unavailable</div>
               )}
               <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-xs font-semibold text-white">
-                Room {roomNumber} · Photo #{idx + 1}
+                {labelPrefix} · Photo #{idx + 1}
               </span>
             </div>
 
@@ -81,7 +83,7 @@ export function RoomPhotoGallery({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label={`Room ${roomNumber} full-size photograph`}
+          aria-label={`${labelPrefix} full-size photograph`}
           onClick={() => setActivePhoto(null)}
         >
           <div className="relative max-h-[90dvh] max-w-5xl" onClick={(e) => e.stopPropagation()}>
@@ -95,12 +97,12 @@ export function RoomPhotoGallery({
             </button>
             <img
               src={activePhoto.url}
-              alt={`Room ${roomNumber}: ${activePhoto.originalFilename}`}
+              alt={`${labelPrefix}: ${activePhoto.originalFilename}`}
               className="max-h-[85dvh] max-w-full rounded-lg object-contain"
             />
             <div className="mt-2 flex items-center justify-between text-sm text-white">
               <span>
-                Room {roomNumber} · {activePhoto.originalFilename} ({formatBytes(activePhoto.fileSize)})
+                {labelPrefix} · {activePhoto.originalFilename} ({formatBytes(activePhoto.fileSize)})
               </span>
               <a
                 href={`/api/admin/media?path=${encodeURIComponent(activePhoto.storagePath)}&filename=${encodeURIComponent(activePhoto.originalFilename)}`}
@@ -114,5 +116,21 @@ export function RoomPhotoGallery({
         </div>
       )}
     </>
+  );
+}
+
+export function RoomPhotoGallery({
+  roomNumber,
+  photos,
+}: {
+  roomNumber: string;
+  photos: RoomMediaWithUrl[];
+}) {
+  return (
+    <PhotoGallery
+      labelPrefix={`Room ${roomNumber}`}
+      emptyText={`No photographs uploaded for Room ${roomNumber}.`}
+      photos={photos}
+    />
   );
 }

@@ -16,6 +16,7 @@ import {
   ValidationError,
   createPgManifest,
   createSignedMediaBatchUrls,
+  createSignedUploadForBuilding,
   createSignedUploadForRoom,
   deletePgBuildingAdmin,
   deleteRoom,
@@ -49,6 +50,7 @@ describe.skipIf(!enabled)('PG collection public-to-admin storage workflow on rea
       const m = await readPgManifest(pgId).catch(() => null);
       const paths: string[] = [`submissions/${pgId}.json`];
       if (m) {
+        m.buildingPhotos?.forEach((p) => paths.push(p.storagePath));
         for (const r of m.rooms) {
           r.photos.forEach((p) => paths.push(p.storagePath));
           if (r.video) paths.push(r.video.storagePath);
@@ -188,6 +190,7 @@ describe.skipIf(!enabled)('PG collection public-to-admin storage workflow on rea
       occupancy: 'Double Sharing',
       facilities: {
         attachedWashroom: 'Yes',
+        ac: 'AC',
         tableAndChair: 'Available',
         bed: 'Available',
         almirah: 'Available',
@@ -323,6 +326,7 @@ describe.skipIf(!enabled)('PG collection public-to-admin storage workflow on rea
       occupancy: 'Single Sharing',
       facilities: {
         attachedWashroom: 'Yes',
+        ac: 'No AC',
         tableAndChair: 'Available',
         bed: 'Available',
         almirah: 'Available',
@@ -353,6 +357,60 @@ describe.skipIf(!enabled)('PG collection public-to-admin storage workflow on rea
       },
     });
 
+    // Upload 4 main building photos cleanly and verify 5th is rejected
+    const buildingPhotos = [];
+    for (let i = 0; i < 4; i++) {
+      const signed = await createSignedUploadForBuilding({
+        pgId: target.pgId,
+        editToken: target.editToken,
+        filename: `building-${i + 1}.png`,
+        mimeType: 'image/png',
+        fileSize: PNG.length,
+      });
+      await svc!.storage
+        .from(COLLECTION_BUCKET)
+        .uploadToSignedUrl(signed.path, signed.token, new Blob([PNG], { type: 'image/png' }), {
+          contentType: 'image/png',
+        });
+      buildingPhotos.push({
+        id: signed.mediaId,
+        kind: 'photo' as const,
+        storagePath: signed.path,
+        originalFilename: `building-${i + 1}.png`,
+        mimeType: 'image/png',
+        fileSize: PNG.length,
+        uploadedAt: new Date().toISOString(),
+      });
+    }
+
+    const withBuildingPhotos = await updatePgDetails(target.pgId, target.editToken, {
+      pgName: 'Maa Jagdamba Delete Test Building',
+      pgCategory: 'Boys PG',
+      buildingName: 'Block Delete-1',
+      address: 'Delete Test Road, Greater Noida',
+      location: emptyLocation,
+      commonFacilities: ['Wi-Fi'],
+      buildingPhotos,
+      expectedVersion: 2,
+    });
+    expect(withBuildingPhotos.buildingPhotos).toHaveLength(4);
+    expect(withBuildingPhotos.rooms).toHaveLength(1);
+    const signedFull = await signSubmissionMedia(withBuildingPhotos);
+    expect(signedFull.buildingPhotos.every((p) => Boolean(p.url))).toBe(true);
+    const zipWithBuilding = buildPgZipSpec(withBuildingPhotos);
+    expect(zipWithBuilding.mediaItems.some((m) => m.path === 'Building-Maa-Jagdamba-Delete-Test-Building/Main-Building-Photos/Photo-1.png')).toBe(true);
+
+    // 5th main building photo rejected once 4 are saved
+    await expect(
+      createSignedUploadForBuilding({
+        pgId: target.pgId,
+        editToken: target.editToken,
+        filename: 'building-5.png',
+        mimeType: 'image/png',
+        fileSize: PNG.length,
+      }),
+    ).rejects.toThrow(ValidationError);
+
     // Also place an unreferenced orphan file under the target building's media folder
     const orphanPath = `media/${target.pgId}/${roomId}/orphan.png`;
     await svc!.storage.from(COLLECTION_BUCKET).upload(orphanPath, PNG, { contentType: 'image/png' });
@@ -361,13 +419,15 @@ describe.skipIf(!enabled)('PG collection public-to-admin storage workflow on rea
     await expect(deletePgBuildingAdmin(target.pgId, 'Wrong Name')).rejects.toThrow(ValidationError);
     expect(await readPgManifest(target.pgId)).not.toBeNull();
 
-    // Exact confirmation name removes manifest + all media + orphan files
+    // Exact confirmation name removes manifest + 4 building photos + room photo + video + orphan file
     const result = await deletePgBuildingAdmin(target.pgId, 'Maa Jagdamba Delete Test Building');
-    expect(result.deletedMediaCount).toBe(3);
+    expect(result.deletedMediaCount).toBe(7);
 
     expect(await readPgManifest(target.pgId)).toBeNull();
     const mediaFolderAfter = await svc!.storage.from(COLLECTION_BUCKET).list(`media/${target.pgId}`);
     expect(mediaFolderAfter.data ?? []).toHaveLength(0);
+    const buildingFolderAfter = await svc!.storage.from(COLLECTION_BUCKET).list(`media/${target.pgId}/building`);
+    expect(buildingFolderAfter.data ?? []).toHaveLength(0);
     const roomFolderAfter = await svc!.storage.from(COLLECTION_BUCKET).list(`media/${target.pgId}/${roomId}`);
     expect(roomFolderAfter.data ?? []).toHaveLength(0);
 

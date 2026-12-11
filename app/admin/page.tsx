@@ -19,7 +19,7 @@ export default async function AdminDashboardPage() {
   const totalPgs = submissions.length;
   const totalRooms = submissions.reduce((sum, p) => sum + p.rooms.length, 0);
   const totalPhotos = submissions.reduce(
-    (sum, p) => sum + p.rooms.reduce((rSum, r) => rSum + r.photos.length, 0),
+    (sum, p) => sum + (p.buildingPhotos?.length ?? 0) + p.rooms.reduce((rSum, r) => rSum + r.photos.length, 0),
     0,
   );
   const totalVideos = submissions.reduce(

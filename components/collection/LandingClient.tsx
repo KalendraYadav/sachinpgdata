@@ -116,7 +116,8 @@ export function LandingClient() {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs text-neutral-600">
                       <span>
-                        {pg.roomCount} room{pg.roomCount === 1 ? '' : 's'} · {pg.photoCount} photo{pg.photoCount === 1 ? '' : 's'}
+                        {pg.buildingPhotoCount > 0 ? `${pg.buildingPhotoCount} building photo${pg.buildingPhotoCount === 1 ? '' : 's'} · ` : ''}
+                        {pg.roomCount} room{pg.roomCount === 1 ? '' : 's'} · {pg.photoCount} room photo{pg.photoCount === 1 ? '' : 's'}
                         {pg.videoCount > 0 ? ` · ${pg.videoCount} video${pg.videoCount === 1 ? '' : 's'}` : ''}
                       </span>
                       <span className="font-semibold">{pg.progressPercent}%</span>

@@ -4,6 +4,7 @@ import { checkRateLimit, clientIpFromRequest } from '@/lib/rate-limit';
 import {
   ForbiddenError,
   ValidationError,
+  createSignedUploadForBuilding,
   createSignedUploadForRoom,
 } from '@/lib/services/collection-storage';
 import { signUploadSchema } from '@/lib/validations/collection';
@@ -37,7 +38,27 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const signed = await createSignedUploadForRoom(parsed.data);
+    const signed =
+      parsed.data.scope === 'building'
+        ? await createSignedUploadForBuilding({
+            pgId: parsed.data.pgId,
+            editToken: parsed.data.editToken,
+            filename: parsed.data.filename,
+            mimeType: parsed.data.mimeType,
+            fileSize: parsed.data.fileSize,
+            replacing: parsed.data.replacing,
+          })
+        : await createSignedUploadForRoom({
+            pgId: parsed.data.pgId,
+            editToken: parsed.data.editToken,
+            roomId: parsed.data.roomId!,
+            kind: parsed.data.kind,
+            filename: parsed.data.filename,
+            mimeType: parsed.data.mimeType,
+            fileSize: parsed.data.fileSize,
+            durationSec: parsed.data.durationSec,
+            replacing: parsed.data.replacing,
+          });
     return NextResponse.json(signed, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });

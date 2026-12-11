@@ -10,14 +10,16 @@ import {
 import { DeleteBuildingButton } from '@/components/admin/DeleteBuildingButton';
 import { AdminHeader } from '@/components/admin/AdminHeader';
 import { AdminRoomDirectory } from '@/components/admin/AdminRoomDirectory';
+import { PhotoGallery } from '@/components/admin/RoomPhotoGallery';
 import { Card, PageHeader } from '@/components/ui/misc';
 import { requireAdminPage } from '@/lib/admin-auth';
 import {
   formatAllRoomsCopyText,
+  formatBuildingPhotosCopyText,
   formatFullSummaryText,
   formatPgCopyText,
 } from '@/lib/services/collection-export';
-import { readPgManifest, stripSecretFields } from '@/lib/services/collection-storage';
+import { readPgManifest, signSubmissionMedia, stripSecretFields } from '@/lib/services/collection-storage';
 import { formatDate } from '@/lib/utils';
 import { uuidSchema } from '@/lib/validations/collection';
 
@@ -32,7 +34,7 @@ export default async function AdminPgDetailPage({ params }: { params: Promise<{ 
   const manifest = await readPgManifest(id).catch(() => null);
   if (!manifest) notFound();
 
-  const pg = stripSecretFields(manifest);
+  const pg = await signSubmissionMedia(stripSecretFields(manifest));
 
   const mapsLink =
     pg.location.googleMapsUrl ||
@@ -41,6 +43,7 @@ export default async function AdminPgDetailPage({ params }: { params: Promise<{ 
       : '');
 
   const buildingCopyText = formatPgCopyText(pg);
+  const buildingPhotosCopyText = formatBuildingPhotosCopyText(pg);
   const allRoomsCopyText = formatAllRoomsCopyText(pg);
   const fullSummaryText = formatFullSummaryText(pg);
   const displayAddress = pg.address || pg.location.formattedAddress || 'Not provided';
@@ -216,7 +219,39 @@ export default async function AdminPgDetailPage({ params }: { params: Promise<{ 
           </div>
         </Card>
 
-        {/* SECTION 2 — ROOM DIRECTORY */}
+        {/* SECTION 2 — MAIN BUILDING PHOTOGRAPHS */}
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-neutral-100 pb-3">
+            <div>
+              <h2 className="text-lg font-bold text-neutral-900">Main Building Photographs</h2>
+              <p className="text-sm text-neutral-600">
+                Front-page building photos stored separately from room photographs.
+              </p>
+            </div>
+            <span className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-semibold text-neutral-700">
+              {pg.buildingPhotos.length} / 4 photos
+            </span>
+          </div>
+
+          <PhotoGallery
+            labelPrefix="Main Building"
+            emptyText="No main building photographs uploaded for this PG."
+            photos={pg.buildingPhotos}
+          />
+
+          {pg.buildingPhotos.length > 0 && (
+            <div className="flex flex-wrap gap-2 border-t border-neutral-100 pt-3">
+              <CopyButton text={buildingPhotosCopyText} label="Copy Building Photo Details" />
+              <ZipDownloadButton
+                target={pg.id}
+                scope="building"
+                label="Download All Building Photos (ZIP)"
+              />
+            </div>
+          )}
+        </Card>
+
+        {/* SECTION 3 — ROOM DIRECTORY */}
         <AdminRoomDirectory pgId={pg.id} rooms={pg.rooms} />
       </main>
     </div>

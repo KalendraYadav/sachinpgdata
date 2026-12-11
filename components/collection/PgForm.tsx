@@ -6,13 +6,18 @@ import { Button } from '@/components/ui/button';
 import { Field, Input, Textarea } from '@/components/ui/form';
 import { Alert } from '@/components/ui/misc';
 import { toast } from '@/components/ui/toaster';
+import {
+  BuildingPhotosUploader,
+  type QueuedBuildingPhoto,
+} from '@/components/collection/BuildingPhotosUploader';
 import { CommonFacilitiesPicker } from '@/components/collection/CommonFacilitiesPicker';
 import { LocationPicker } from '@/components/maps/LocationPicker';
 import { useBeforeUnload } from '@/components/shared/hooks';
 import { upsertPgRef } from '@/lib/client/pg-refs';
+import { signAndUploadBuildingPhoto } from '@/lib/client/signed-upload';
 import { PG_CATEGORY_OPTIONS } from '@/lib/constants';
 import { formatDate } from '@/lib/utils';
-import type { PgCategory, PgLocation, PublicPgWithUrls } from '@/types/collection';
+import type { PgCategory, PgLocation, PublicPgWithUrls, RoomMediaItem, RoomMediaWithUrl } from '@/types/collection';
 
 const EMPTY_LOCATION: PgLocation = {
   latitude: null,
@@ -42,6 +47,9 @@ export function PgForm({
   const [address, setAddress] = useState(initialPg?.address ?? '');
   const [location, setLocation] = useState<PgLocation>(initialPg?.location ?? EMPTY_LOCATION);
   const [commonFacilities, setCommonFacilities] = useState<string[]>(initialPg?.commonFacilities ?? []);
+  const [uploadedPhotos, setUploadedPhotos] = useState<RoomMediaWithUrl[]>(initialPg?.buildingPhotos ?? []);
+  const [queuedPhotos, setQueuedPhotos] = useState<QueuedBuildingPhoto[]>([]);
+  const [buildingUploading, setBuildingUploading] = useState(false);
   const [hasPendingLocation, setHasPendingLocation] = useState(false);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -54,8 +62,9 @@ export function PgForm({
   const versionRef = useRef(version);
   const savingRef = useRef(false);
   const pendingRef = useRef(false);
+  const createdDraftRef = useRef<{ pgId: string; editToken: string; version: number } | null>(null);
 
-  useBeforeUnload(dirty || hasPendingLocation);
+  useBeforeUnload(dirty || hasPendingLocation || buildingUploading);
 
   const hasConfirmedCoords =
     location.latitude !== null && location.longitude !== null && location.method !== null;
@@ -75,6 +84,12 @@ export function PgForm({
   const persistEdit = useCallback(
     async (explicit: boolean, targetStatus?: 'draft' | 'submitted') => {
       if (mode !== 'edit' || !initialPg || !editToken) return;
+      if (buildingUploading) {
+        if (explicit) {
+          toast('error', 'Please wait for main building photo uploads to finish.');
+        }
+        return;
+      }
       if (savingRef.current) {
         pendingRef.current = true;
         return;
@@ -94,6 +109,10 @@ export function PgForm({
       savingRef.current = true;
       setSaveState('saving');
       try {
+        const buildingPhotosPayload: RoomMediaItem[] = uploadedPhotos.map(({ url: _u, ...rest }) => {
+          void _u;
+          return rest;
+        });
         const res = await fetch(`/api/submissions/${initialPg.id}`, {
           method: 'PATCH',
           headers: {
@@ -107,6 +126,7 @@ export function PgForm({
             address: address.trim(),
             location,
             commonFacilities,
+            buildingPhotos: buildingPhotosPayload,
             expectedVersion: versionRef.current,
             ...(targetStatus ? { status: targetStatus } : {}),
           }),
@@ -132,6 +152,7 @@ export function PgForm({
         setVersion(data.submission.version);
         setUpdatedAt(data.submission.updatedAt);
         setStatus(data.submission.status);
+        setUploadedPhotos(data.submission.buildingPhotos);
         setDirty(false);
         setSaveState('saved');
         onSaved?.(data.submission);
@@ -150,17 +171,17 @@ export function PgForm({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, initialPg?.id, editToken, pgName, pgCategory, buildingName, address, location, commonFacilities, hasConfirmedCoords, hasPendingLocation, onSaved],
+    [mode, initialPg?.id, editToken, pgName, pgCategory, buildingName, address, location, commonFacilities, uploadedPhotos, buildingUploading, hasConfirmedCoords, hasPendingLocation, onSaved],
   );
 
-  // Debounced auto-save when editing an existing PG (never saves while a pin is unconfirmed)
+  // Debounced auto-save when editing an existing PG (never saves while a pin is unconfirmed or photo uploading)
   useEffect(() => {
-    if (mode !== 'edit' || !dirty || saveState === 'conflict' || hasPendingLocation) return;
+    if (mode !== 'edit' || !dirty || saveState === 'conflict' || hasPendingLocation || buildingUploading) return;
     const t = setTimeout(() => {
       void persistEdit(false);
     }, 1500);
     return () => clearTimeout(t);
-  }, [mode, dirty, saveState, hasPendingLocation, persistEdit]);
+  }, [mode, dirty, saveState, hasPendingLocation, buildingUploading, persistEdit]);
 
   async function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -174,34 +195,120 @@ export function PgForm({
     }
     setSaveState('saving');
     try {
-      const res = await fetch('/api/submissions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pgName: pgName.trim(),
-          pgCategory,
-          buildingName: buildingName.trim(),
-          address: address.trim(),
-          location,
-          commonFacilities,
-        }),
-      });
-      const data = (await res.json()) as {
-        pgId?: string;
-        editToken?: string;
-        error?: string;
-        fieldErrors?: Record<string, string>;
-      };
-      if (!res.ok || !data.pgId || !data.editToken) {
-        setSaveState('error');
-        if (data.fieldErrors) setErrors(data.fieldErrors);
-        toast('error', data.error ?? 'Could not save PG.');
-        return;
+      let draft = createdDraftRef.current;
+      if (!draft) {
+        const res = await fetch('/api/submissions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pgName: pgName.trim(),
+            pgCategory,
+            buildingName: buildingName.trim(),
+            address: address.trim(),
+            location,
+            commonFacilities,
+          }),
+        });
+        const data = (await res.json()) as {
+          pgId?: string;
+          editToken?: string;
+          submission?: PublicPgWithUrls;
+          error?: string;
+          fieldErrors?: Record<string, string>;
+        };
+        if (!res.ok || !data.pgId || !data.editToken) {
+          setSaveState('error');
+          if (data.fieldErrors) setErrors(data.fieldErrors);
+          toast('error', data.error ?? 'Could not save PG.');
+          return;
+        }
+        draft = {
+          pgId: data.pgId,
+          editToken: data.editToken,
+          version: data.submission?.version ?? 1,
+        };
+        createdDraftRef.current = draft;
+        upsertPgRef(draft.pgId, draft.editToken);
       }
-      upsertPgRef(data.pgId, data.editToken);
+
+      if (queuedPhotos.length > 0) {
+        const uploadedList: RoomMediaItem[] = [];
+        let uploadFailed = false;
+
+        for (const item of queuedPhotos) {
+          if (item.status === 'done' && item.uploaded) {
+            const { url: _u, ...rest } = item.uploaded;
+            void _u;
+            uploadedList.push(rest);
+            continue;
+          }
+
+          setQueuedPhotos((prev) =>
+            prev.map((q) => (q.localId === item.localId ? { ...q, status: 'uploading', progress: 0, error: undefined } : q)),
+          );
+          try {
+            const mediaItem = await signAndUploadBuildingPhoto({
+              pgId: draft.pgId,
+              editToken: draft.editToken,
+              file: item.file,
+              onProgress: (pct) => {
+                setQueuedPhotos((prev) =>
+                  prev.map((q) => (q.localId === item.localId ? { ...q, progress: pct } : q)),
+                );
+              },
+            });
+            uploadedList.push(mediaItem);
+            setQueuedPhotos((prev) =>
+              prev.map((q) =>
+                q.localId === item.localId
+                  ? { ...q, status: 'done', progress: 100, uploaded: { ...mediaItem, url: item.previewUrl } }
+                  : q,
+              ),
+            );
+          } catch (err) {
+            uploadFailed = true;
+            const msg = err instanceof Error ? err.message : 'Upload failed.';
+            setQueuedPhotos((prev) =>
+              prev.map((q) => (q.localId === item.localId ? { ...q, status: 'error', error: msg } : q)),
+            );
+          }
+        }
+
+        if (uploadFailed) {
+          setSaveState('error');
+          toast('error', 'Some building photos failed to upload. Remove or tap Save PG & Continue to retry.');
+          return;
+        }
+
+        const patchRes = await fetch(`/api/submissions/${draft.pgId}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-edit-token': draft.editToken,
+          },
+          body: JSON.stringify({
+            pgName: pgName.trim(),
+            pgCategory,
+            buildingName: buildingName.trim(),
+            address: address.trim(),
+            location,
+            commonFacilities,
+            buildingPhotos: uploadedList,
+            expectedVersion: draft.version,
+          }),
+        });
+        const patchData = (await patchRes.json()) as { submission?: PublicPgWithUrls; error?: string };
+        if (!patchRes.ok || !patchData.submission) {
+          setSaveState('error');
+          toast('error', patchData.error ?? 'Uploaded photos could not be linked to this PG.');
+          return;
+        }
+        draft.version = patchData.submission.version;
+      }
+
       setDirty(false);
       toast('success', 'PG saved. Now add its rooms.');
-      router.push(`/pg/${data.pgId}?token=${encodeURIComponent(data.editToken)}`);
+      router.push(`/pg/${draft.pgId}?token=${encodeURIComponent(draft.editToken)}`);
     } catch {
       setSaveState('error');
       toast('error', 'Connection error. Please try again.');
@@ -359,6 +466,23 @@ export function PgForm({
           setCommonFacilities(next);
           setDirty(true);
         }}
+      />
+
+      <BuildingPhotosUploader
+        mode={mode}
+        pgId={initialPg?.id}
+        editToken={editToken}
+        uploadedPhotos={uploadedPhotos}
+        queuedPhotos={queuedPhotos}
+        onUploadedPhotosChange={(next) => {
+          setUploadedPhotos(next);
+          setDirty(true);
+        }}
+        onQueuedPhotosChange={(updater) => {
+          setQueuedPhotos(updater);
+          setDirty(true);
+        }}
+        onBusyChange={setBuildingUploading}
       />
 
       {mode === 'create' ? (

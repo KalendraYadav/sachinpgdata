@@ -190,7 +190,7 @@ export default function PgDetailPage({ params }: { params: Promise<{ id: string 
                         </div>
 
                         <p className="text-xs text-neutral-600">
-                          Washroom: {room.facilities.attachedWashroom} · Bed: {room.facilities.bed} · Almirah: {room.facilities.almirah} · Table/Chair: {room.facilities.tableAndChair} · Cooler: {room.facilities.cooler} · Fan: {room.facilities.fan}
+                          Washroom: {room.facilities.attachedWashroom} · {room.facilities.ac ?? 'No AC'} · Bed: {room.facilities.bed} · Almirah: {room.facilities.almirah} · Table/Chair: {room.facilities.tableAndChair} · Cooler: {room.facilities.cooler} · Fan: {room.facilities.fan}
                         </p>
 
                         <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-neutral-700">
@@ -251,7 +251,7 @@ export default function PgDetailPage({ params }: { params: Promise<{ id: string 
             {/* Editable PG details & Common Facilities */}
             <section className="space-y-3 pt-2" aria-labelledby="pg-info-edit-heading">
               <h2 id="pg-info-edit-heading" className="text-lg font-bold text-neutral-900">
-                PG Details &amp; Common Facilities
+                PG Details, Building Photos &amp; Common Facilities
               </h2>
               <PgForm mode="edit" initialPg={pg} editToken={token} onSaved={setPg} />
             </section>

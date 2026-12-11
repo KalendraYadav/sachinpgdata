@@ -99,7 +99,8 @@ export function AdminDashboardClient({ submissions }: { submissions: PublicPgSub
         <div className="grid gap-4">
           {filtered.map((pg) => {
             const num = String(buildingNumberById.get(pg.id) ?? 0).padStart(2, '0');
-            const photos = pg.rooms.reduce((s, r) => s + r.photos.length, 0);
+            const buildingPhotos = pg.buildingPhotos?.length ?? 0;
+            const roomPhotos = pg.rooms.reduce((s, r) => s + r.photos.length, 0);
             const videos = pg.rooms.reduce((s, r) => s + (r.video ? 1 : 0), 0);
             const progress = computePgProgress(pg);
 
@@ -143,7 +144,7 @@ export function AdminDashboardClient({ submissions }: { submissions: PublicPgSub
                   <div>
                     <dt className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Rooms &amp; Media</dt>
                     <dd className="mt-0.5 font-semibold text-neutral-900">
-                      {pg.rooms.length} room{pg.rooms.length === 1 ? '' : 's'} · {photos} photo{photos === 1 ? '' : 's'} · {videos} video{videos === 1 ? '' : 's'}
+                      {buildingPhotos} building photo{buildingPhotos === 1 ? '' : 's'} · {pg.rooms.length} room{pg.rooms.length === 1 ? '' : 's'} · {roomPhotos} room photo{roomPhotos === 1 ? '' : 's'} · {videos} video{videos === 1 ? '' : 's'}
                     </dd>
                   </div>
                   <div>

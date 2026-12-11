@@ -8,10 +8,14 @@ import {
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
   buildAllZipSpec,
+  buildBuildingPhotosZipSpec,
   buildPgZipSpec,
   buildRoomZipSpec,
   csvCell,
+  exportAllToJson,
+  exportPgToJson,
   exportRoomToJson,
+  formatBuildingPhotosCopyText,
   formatFullSummaryText,
   formatPgCopyText,
   pgDetailsCsv,
@@ -22,6 +26,7 @@ import {
   formatRent,
   pgDetailsSchema,
   roomInputSchema,
+  signUploadSchema,
   uuidSchema,
   validateImageFile,
   validateVideoFile,
@@ -44,6 +49,17 @@ const SAMPLE_PG: PublicPgSubmission = {
     accuracyMeters: 12,
   },
   commonFacilities: ['Washing Machine', 'Wi-Fi', 'CCTV'],
+  buildingPhotos: [
+    {
+      id: '55555555-5555-4555-8555-555555555555',
+      kind: 'photo',
+      storagePath: 'media/11111111-1111-4111-8111-111111111111/building/front.png',
+      originalFilename: 'exterior-front.png',
+      mimeType: 'image/png',
+      fileSize: 512_000,
+      uploadedAt: '2026-12-11T07:55:00.000Z',
+    },
+  ],
   rooms: [
     {
       id: '22222222-2222-4222-8222-222222222222',
@@ -51,6 +67,7 @@ const SAMPLE_PG: PublicPgSubmission = {
       occupancy: 'Double Sharing',
       facilities: {
         attachedWashroom: 'Yes',
+        ac: 'AC',
         tableAndChair: 'Available',
         bed: 'Available',
         almirah: 'Available',
@@ -187,6 +204,7 @@ describe('PG & Room validations', () => {
       occupancy: 'Double Sharing',
       facilities: {
         attachedWashroom: 'Yes',
+        ac: 'No AC',
         tableAndChair: 'Available',
         bed: 'Available',
         almirah: 'Available',
@@ -219,9 +237,50 @@ describe('PG & Room validations', () => {
       }).success,
     ).toBe(true);
 
+    expect(roomInputSchema.safeParse({ ...baseRoom, facilities: { ...baseRoom.facilities, ac: 'AC' } }).success).toBe(true);
+    expect(roomInputSchema.safeParse({ ...baseRoom, facilities: { ...baseRoom.facilities, ac: 'InvalidAC' } }).success).toBe(false);
+
     // Max 4 photos
     const photo = SAMPLE_PG.rooms[0].photos[0];
     expect(roomInputSchema.safeParse({ ...baseRoom, photos: [photo, photo, photo, photo, photo] }).success).toBe(false);
+
+    // Max 4 main building photos & building upload schema validation
+    const buildingPhoto = SAMPLE_PG.buildingPhotos[0];
+    expect(
+      pgDetailsSchema.safeParse({
+        pgName: 'Maa Jagdamba PG',
+        pgCategory: 'Boys PG',
+        buildingName: 'Building A',
+        address: 'Sector 62, Noida',
+        location: { latitude: null, longitude: null, formattedAddress: '', placeId: '', googleMapsUrl: '', method: null, accuracyMeters: null },
+        commonFacilities: [],
+        buildingPhotos: [buildingPhoto, buildingPhoto, buildingPhoto, buildingPhoto, buildingPhoto],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      signUploadSchema.safeParse({
+        pgId: SAMPLE_PG.id,
+        editToken: 'abcdef1234567890abcd',
+        scope: 'building',
+        kind: 'photo',
+        filename: 'exterior.jpg',
+        mimeType: 'image/jpeg',
+        fileSize: 1024,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      signUploadSchema.safeParse({
+        pgId: SAMPLE_PG.id,
+        editToken: 'abcdef1234567890abcd',
+        scope: 'building',
+        kind: 'video',
+        filename: 'exterior.mp4',
+        mimeType: 'video/mp4',
+        fileSize: 1024,
+      }).success,
+    ).toBe(false);
   });
 
   it('validates image and video file rules accurately', () => {
@@ -252,10 +311,22 @@ describe('Admin export & copy formatting', () => {
     expect(pgCsv).toContain('location_method');
     expect(pgCsv).toContain('gps');
     expect(pgCsv).toContain('12');
+    expect(pgCsv).toContain('main_building_photo_count');
+    expect(pgCsv).toContain('exterior-front.png');
     expect(roomsDetailsCsv([SAMPLE_PG])).toContain('Double Sharing');
+    expect(roomsDetailsCsv([SAMPLE_PG])).not.toContain('exterior-front.png');
     expect(formatPgCopyText(SAMPLE_PG)).toContain('28.4744, 77.504');
     expect(formatPgCopyText(SAMPLE_PG)).toContain('GPS Accuracy: ±12 m');
+    expect(formatPgCopyText(SAMPLE_PG)).toContain('Main Building Photos: 1 uploaded');
+    expect(formatBuildingPhotosCopyText(SAMPLE_PG)).toContain('exterior-front.png');
     expect(formatFullSummaryText(SAMPLE_PG)).toContain('Room Number: 101');
+    expect(formatFullSummaryText(SAMPLE_PG)).toContain('AC: AC');
+    expect(roomsDetailsCsv([SAMPLE_PG])).toContain('AC');
+    expect(JSON.parse(exportPgToJson(SAMPLE_PG)).buildingPhotos).toHaveLength(1);
+    const allSummary = JSON.parse(exportAllToJson([SAMPLE_PG]));
+    expect(allSummary.totalMainBuildingPhotographs).toBe(1);
+    expect(allSummary.totalRoomPhotographs).toBe(1);
+    expect(allSummary.totalPhotographs).toBe(2);
     expect(JSON.parse(exportRoomToJson(SAMPLE_PG, SAMPLE_PG.rooms[0])).room.roomNumber).toBe('101');
   });
 
@@ -265,9 +336,13 @@ describe('Admin export & copy formatting', () => {
     expect(pgZip.textFiles.map((t) => t.path)).toContain('Building-Maa-Jagdamba-Girls-PG/Building-Details.csv');
     expect(pgZip.textFiles.map((t) => t.path)).toContain('Building-Maa-Jagdamba-Girls-PG/Room-101/Room-Details.json');
     expect(pgZip.mediaItems.map((m) => m.path)).toEqual([
+      'Building-Maa-Jagdamba-Girls-PG/Main-Building-Photos/Photo-1.png',
       'Building-Maa-Jagdamba-Girls-PG/Room-101/Photo-1.jpg',
       'Building-Maa-Jagdamba-Girls-PG/Room-101/Room-Video.mp4',
     ]);
+
+    const buildingPhotosZip = buildBuildingPhotosZipSpec(SAMPLE_PG);
+    expect(buildingPhotosZip.mediaItems.map((m) => m.path)).toEqual(['Main-Building-Photos/Photo-1.png']);
 
     const roomZip = buildRoomZipSpec(SAMPLE_PG, SAMPLE_PG.rooms[0]);
     expect(roomZip.mediaItems.map((m) => m.path)).toEqual(['Room-101/Photo-1.jpg', 'Room-101/Room-Video.mp4']);
@@ -278,6 +353,9 @@ describe('Admin export & copy formatting', () => {
     const allZip = buildAllZipSpec([SAMPLE_PG]);
     expect(allZip.textFiles.some((t) => t.path === 'Maa-Jagdamba-PG-Collection/Complete-Collection-Summary.json')).toBe(true);
     expect(allZip.textFiles.some((t) => t.path === 'Maa-Jagdamba-PG-Collection/Building-01-Maa-Jagdamba-Girls-PG/Building-Details.json')).toBe(true);
+    expect(
+      allZip.mediaItems.map((m) => m.path),
+    ).toContain('Maa-Jagdamba-PG-Collection/Building-01-Maa-Jagdamba-Girls-PG/Main-Building-Photos/Photo-1.png');
   });
 });
 

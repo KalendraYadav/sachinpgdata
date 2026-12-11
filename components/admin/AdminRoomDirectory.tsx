@@ -70,8 +70,10 @@ export function AdminRoomDirectory({ pgId, rooms }: { pgId: string; rooms: PgRoo
 
                 <dl className="grid grid-cols-2 gap-2 text-xs text-neutral-700">
                   <div>
-                    <dt className="text-neutral-500">Attached Washroom</dt>
-                    <dd className="font-semibold text-neutral-900">{room.facilities.attachedWashroom}</dd>
+                    <dt className="text-neutral-500">Washroom &amp; AC</dt>
+                    <dd className="font-semibold text-neutral-900">
+                      Washroom: {room.facilities.attachedWashroom} · {room.facilities.ac ?? 'Not provided'}
+                    </dd>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <dt className="text-neutral-500">Media</dt>

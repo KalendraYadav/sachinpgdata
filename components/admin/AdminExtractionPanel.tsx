@@ -31,11 +31,13 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 export function ZipDownloadButton({
   target,
   roomId,
+  scope,
   photosOnly = false,
   label,
 }: {
   target: string;
   roomId?: string;
+  scope?: 'building';
   photosOnly?: boolean;
   label: string;
 }) {
@@ -48,6 +50,7 @@ export function ZipDownloadButton({
     try {
       const qs = new URLSearchParams();
       if (roomId) qs.set('roomId', roomId);
+      if (scope) qs.set('scope', scope);
       if (photosOnly) qs.set('photosOnly', '1');
       const query = qs.toString() ? `?${qs.toString()}` : '';
       const res = await fetch(`/api/admin/zip-manifest/${encodeURIComponent(target)}${query}`, {

@@ -16,6 +16,7 @@ export const MAX_VIDEO_MB = Math.min(Number(process.env.NEXT_PUBLIC_MAX_VIDEO_MB
 export const MAX_VIDEO_BYTES = MAX_VIDEO_MB * 1024 * 1024;
 export const MAX_VIDEO_DURATION_SEC = 60;
 
+export const MAX_BUILDING_PHOTOS = 4;
 export const MAX_ROOM_PHOTOS = 4;
 export const SIGNED_URL_TTL = 60 * 60; // 1 hour
 
@@ -46,6 +47,7 @@ export const RENT_RANGE_OPTIONS: readonly { value: RentRangeKey; label: string }
 
 export const ROOM_FACILITY_LABELS = [
   { key: 'attachedWashroom', label: 'Attached Washroom', yesLabel: 'Yes', noLabel: 'No' },
+  { key: 'ac', label: 'AC', yesLabel: 'AC', noLabel: 'No AC' },
   { key: 'tableAndChair', label: 'Table and Chair', yesLabel: 'Available', noLabel: 'Not Available' },
   { key: 'bed', label: 'Bed', yesLabel: 'Available', noLabel: 'Not Available' },
   { key: 'almirah', label: 'Almirah', yesLabel: 'Available', noLabel: 'Not Available' },

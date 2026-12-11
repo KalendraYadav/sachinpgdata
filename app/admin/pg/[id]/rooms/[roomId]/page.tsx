@@ -141,8 +141,8 @@ export default async function AdminRoomDetailPage({
           <h2 className="text-lg font-bold text-neutral-900">B. Room Facilities</h2>
           <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             {ROOM_FACILITY_LABELS.map(({ key, label }) => {
-              const val = room.facilities[key];
-              const positive = val === 'Yes' || val === 'Available';
+              const val = room.facilities[key] ?? 'Not provided';
+              const positive = val === 'Yes' || val === 'Available' || val === 'AC';
               return (
                 <div key={key} className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
                   <dt className="text-xs font-semibold text-neutral-600">{label}</dt>

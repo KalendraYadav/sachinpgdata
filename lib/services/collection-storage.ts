@@ -5,6 +5,7 @@ import {
   ALLOWED_IMAGE_TYPES,
   ALLOWED_VIDEO_TYPES,
   COLLECTION_BUCKET,
+  MAX_BUILDING_PHOTOS,
   MAX_IMAGE_BYTES,
   MAX_ROOM_PHOTOS,
   MAX_VIDEO_BYTES,
@@ -102,6 +103,7 @@ export function stripSecretFields(pg: PgSubmission): PublicPgSubmission {
 }
 
 export function toCardSummary(pg: PgSubmission | PublicPgSubmission): PgCardSummary {
+  const buildingPhotoCount = pg.buildingPhotos?.length ?? 0;
   const photoCount = pg.rooms.reduce((sum, r) => sum + r.photos.length, 0);
   const videoCount = pg.rooms.reduce((sum, r) => sum + (r.video ? 1 : 0), 0);
   return {
@@ -110,6 +112,7 @@ export function toCardSummary(pg: PgSubmission | PublicPgSubmission): PgCardSumm
     pgCategory: pg.pgCategory ?? null,
     buildingName: pg.buildingName,
     address: pg.address,
+    buildingPhotoCount,
     roomCount: pg.rooms.length,
     photoCount,
     videoCount,
@@ -142,7 +145,13 @@ export async function readPgManifest(pgId: string): Promise<PgSubmission | null>
   const { data, error } = await sb.storage.from(COLLECTION_BUCKET).download(manifestPath(pgId));
   if (error || !data) return null;
   const text = await data.text();
-  return JSON.parse(text) as PgSubmission;
+  const parsed = JSON.parse(text) as Partial<PgSubmission>;
+  return {
+    ...parsed,
+    commonFacilities: Array.isArray(parsed.commonFacilities) ? parsed.commonFacilities : [],
+    buildingPhotos: Array.isArray(parsed.buildingPhotos) ? parsed.buildingPhotos : [],
+    rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
+  } as PgSubmission;
 }
 
 export async function createPgManifest(input: PgDetailsInput): Promise<{
@@ -164,6 +173,7 @@ export async function createPgManifest(input: PgDetailsInput): Promise<{
     address: input.address,
     location: input.location,
     commonFacilities: [...new Set(input.commonFacilities.map((f) => f.trim()).filter(Boolean))],
+    buildingPhotos: [],
     rooms: [],
     status: 'draft',
     version: 1,
@@ -224,6 +234,37 @@ export async function updatePgDetails(
       throw new ValidationError('Add at least one room before marking the PG as submitted.');
     }
 
+    const sb = requireAdminStorage();
+    let nextBuildingPhotos = current.buildingPhotos ?? [];
+    if (patch.buildingPhotos !== undefined) {
+      const buildingPrefix = `${MEDIA_PREFIX}/${pgId}/building/`;
+      for (const photo of patch.buildingPhotos) {
+        if (!photo.storagePath.startsWith(buildingPrefix) || photo.storagePath.includes('..')) {
+          throw new ValidationError('Building photo path does not belong to this PG building.');
+        }
+      }
+      if (patch.buildingPhotos.length > 0) {
+        const { data: stored, error: listErr } = await sb.storage
+          .from(COLLECTION_BUCKET)
+          .list(`${MEDIA_PREFIX}/${pgId}/building`, { limit: 100 });
+        if (listErr) throw new Error(`Could not verify uploaded building photos: ${listErr.message}`);
+        const existingNames = new Set((stored ?? []).map((f) => `${buildingPrefix}${f.name}`));
+        for (const photo of patch.buildingPhotos) {
+          if (!existingNames.has(photo.storagePath)) {
+            throw new ValidationError(
+              `Uploaded building photo "${photo.originalFilename}" was not found in storage. Please upload it again.`,
+            );
+          }
+        }
+      }
+      const nextPaths = new Set(patch.buildingPhotos.map((p) => p.storagePath));
+      const removedPaths = nextBuildingPhotos.map((p) => p.storagePath).filter((p) => !nextPaths.has(p));
+      if (removedPaths.length > 0) {
+        await sb.storage.from(COLLECTION_BUCKET).remove(removedPaths).catch(() => undefined);
+      }
+      nextBuildingPhotos = patch.buildingPhotos;
+    }
+
     const updated: PgSubmission = {
       ...current,
       pgName: patch.pgName,
@@ -232,33 +273,24 @@ export async function updatePgDetails(
       address: patch.address,
       location: patch.location,
       commonFacilities: [...new Set(patch.commonFacilities.map((f) => f.trim()).filter(Boolean))],
+      buildingPhotos: nextBuildingPhotos,
       status: nextStatus,
       submittedAt: nextStatus === 'submitted' ? current.submittedAt ?? now : current.submittedAt,
       version: current.version + 1,
       updatedAt: now,
     };
 
-    const sb = requireAdminStorage();
     await writeManifest(sb, updated, true);
     return stripSecretFields(updated);
   });
 }
 
-export async function createSignedUploadForRoom(params: {
-  pgId: string;
-  editToken: string;
-  roomId: string;
+function validateUploadInputs(params: {
   kind: 'photo' | 'video';
-  filename: string;
   mimeType: string;
   fileSize: number;
   durationSec?: number | null;
-}): Promise<{ signedUrl: string; token: string; path: string; mediaId: string }> {
-  await ensureCollectionBucket();
-  const manifest = await readPgManifest(params.pgId);
-  if (!manifest) throw new ForbiddenError('PG submission not found.');
-  if (!verifyEditToken(manifest, params.editToken)) throw new ForbiddenError();
-
+}): string {
   const ext = MIME_EXT[params.mimeType];
   if (!ext) {
     throw new ValidationError(
@@ -272,10 +304,6 @@ export async function createSignedUploadForRoom(params: {
     if (params.fileSize > MAX_IMAGE_BYTES) {
       throw new ValidationError(`Photo exceeds maximum allowed size (${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB).`);
     }
-    const existingRoom = manifest.rooms.find((r) => r.id === params.roomId);
-    if (existingRoom && existingRoom.photos.length >= MAX_ROOM_PHOTOS) {
-      throw new ValidationError(`Maximum ${MAX_ROOM_PHOTOS} photos allowed per room.`);
-    }
   } else {
     if (!(ALLOWED_VIDEO_TYPES as readonly string[]).includes(params.mimeType)) {
       throw new ValidationError('Video must be MP4, MOV, or WebM.');
@@ -287,16 +315,81 @@ export async function createSignedUploadForRoom(params: {
       throw new ValidationError(`Video duration cannot exceed ${MAX_VIDEO_DURATION_SEC} seconds.`);
     }
   }
+  return ext;
+}
 
-  const mediaId = crypto.randomUUID();
-  const objectPath = `${MEDIA_PREFIX}/${params.pgId}/${params.roomId}/${mediaId}.${ext}`;
-
-  const sb = requireAdminStorage();
+async function issueSignedUpload(
+  sb: SupabaseClient,
+  objectPath: string,
+  mediaId: string,
+): Promise<{ signedUrl: string; token: string; path: string; mediaId: string }> {
   const { data, error } = await sb.storage.from(COLLECTION_BUCKET).createSignedUploadUrl(objectPath);
   if (error || !data) {
     throw new Error(`Could not prepare upload URL: ${error?.message ?? 'unknown error'}`);
   }
   return { signedUrl: data.signedUrl, token: data.token, path: data.path, mediaId };
+}
+
+export async function createSignedUploadForBuilding(params: {
+  pgId: string;
+  editToken: string;
+  filename: string;
+  mimeType: string;
+  fileSize: number;
+  replacing?: boolean;
+}): Promise<{ signedUrl: string; token: string; path: string; mediaId: string }> {
+  await ensureCollectionBucket();
+  const manifest = await readPgManifest(params.pgId);
+  if (!manifest) throw new ForbiddenError('PG submission not found.');
+  if (!verifyEditToken(manifest, params.editToken)) throw new ForbiddenError();
+
+  const ext = validateUploadInputs({
+    kind: 'photo',
+    mimeType: params.mimeType,
+    fileSize: params.fileSize,
+  });
+
+  if ((manifest.buildingPhotos?.length ?? 0) >= MAX_BUILDING_PHOTOS && !params.replacing) {
+    throw new ValidationError(`Maximum ${MAX_BUILDING_PHOTOS} main building photos allowed.`);
+  }
+
+  const mediaId = crypto.randomUUID();
+  const objectPath = `${MEDIA_PREFIX}/${params.pgId}/building/${mediaId}.${ext}`;
+  return issueSignedUpload(requireAdminStorage(), objectPath, mediaId);
+}
+
+export async function createSignedUploadForRoom(params: {
+  pgId: string;
+  editToken: string;
+  roomId: string;
+  kind: 'photo' | 'video';
+  filename: string;
+  mimeType: string;
+  fileSize: number;
+  durationSec?: number | null;
+  replacing?: boolean;
+}): Promise<{ signedUrl: string; token: string; path: string; mediaId: string }> {
+  await ensureCollectionBucket();
+  const manifest = await readPgManifest(params.pgId);
+  if (!manifest) throw new ForbiddenError('PG submission not found.');
+  if (!verifyEditToken(manifest, params.editToken)) throw new ForbiddenError();
+
+  const ext = validateUploadInputs({
+    kind: params.kind,
+    mimeType: params.mimeType,
+    fileSize: params.fileSize,
+    durationSec: params.durationSec,
+  });
+  if (params.kind === 'photo') {
+    const existingRoom = manifest.rooms.find((r) => r.id === params.roomId);
+    if (existingRoom && existingRoom.photos.length >= MAX_ROOM_PHOTOS && !params.replacing) {
+      throw new ValidationError(`Maximum ${MAX_ROOM_PHOTOS} photos allowed per room.`);
+    }
+  }
+
+  const mediaId = crypto.randomUUID();
+  const objectPath = `${MEDIA_PREFIX}/${params.pgId}/${params.roomId}/${mediaId}.${ext}`;
+  return issueSignedUpload(requireAdminStorage(), objectPath, mediaId);
 }
 
 export async function upsertRoom(
@@ -414,6 +507,8 @@ export async function deleteRoom(pgId: string, editToken: string, roomId: string
 export async function signSubmissionMedia(pg: PublicPgSubmission): Promise<PublicPgWithUrls> {
   const sb = requireAdminStorage();
   const paths: string[] = [];
+  const buildingPhotos = pg.buildingPhotos ?? [];
+  buildingPhotos.forEach((p) => paths.push(p.storagePath));
   for (const r of pg.rooms) {
     r.photos.forEach((p) => paths.push(p.storagePath));
     if (r.video) paths.push(r.video.storagePath);
@@ -428,13 +523,18 @@ export async function signSubmissionMedia(pg: PublicPgSubmission): Promise<Publi
     });
   }
 
+  const signedBuildingPhotos: RoomMediaWithUrl[] = buildingPhotos.map((p) => ({
+    ...p,
+    url: urlMap.get(p.storagePath) ?? null,
+  }));
+
   const rooms: PgRoomWithUrls[] = pg.rooms.map((r) => ({
     ...r,
     photos: r.photos.map((p): RoomMediaWithUrl => ({ ...p, url: urlMap.get(p.storagePath) ?? null })),
     video: r.video ? { ...r.video, url: urlMap.get(r.video.storagePath) ?? null } : null,
   }));
 
-  return { ...pg, rooms };
+  return { ...pg, buildingPhotos: signedBuildingPhotos, rooms };
 }
 
 export async function listAllSubmissionsAdmin(): Promise<PublicPgSubmission[]> {
@@ -542,6 +642,11 @@ export async function deletePgBuildingAdmin(
     const candidatePaths = new Set<string>();
     for (const p of listedPaths) {
       if (p.startsWith(buildingMediaPrefix) && !p.includes('..')) candidatePaths.add(p);
+    }
+    for (const photo of manifest.buildingPhotos ?? []) {
+      if (photo.storagePath.startsWith(buildingMediaPrefix) && !photo.storagePath.includes('..')) {
+        candidatePaths.add(photo.storagePath);
+      }
     }
     for (const room of manifest.rooms) {
       for (const photo of room.photos) {

@@ -20,6 +20,7 @@ export interface RentInfo {
 
 export interface RoomFacilities {
   attachedWashroom: 'Yes' | 'No';
+  ac?: 'AC' | 'No AC';
   tableAndChair: 'Available' | 'Not Available';
   bed: 'Available' | 'Not Available';
   almirah: 'Available' | 'Not Available';
@@ -79,6 +80,7 @@ export interface PgSubmission {
   address: string;
   location: PgLocation;
   commonFacilities: string[];
+  buildingPhotos: RoomMediaItem[];
   rooms: PgRoom[];
   status: SubmissionStatus;
   version: number;
@@ -90,7 +92,8 @@ export interface PgSubmission {
 
 export type PublicPgSubmission = Omit<PgSubmission, 'editTokenHash'>;
 
-export interface PublicPgWithUrls extends Omit<PublicPgSubmission, 'rooms'> {
+export interface PublicPgWithUrls extends Omit<PublicPgSubmission, 'buildingPhotos' | 'rooms'> {
+  buildingPhotos: RoomMediaWithUrl[];
   rooms: PgRoomWithUrls[];
 }
 
@@ -100,6 +103,7 @@ export interface PgCardSummary {
   pgCategory: PgCategory | null;
   buildingName: string;
   address: string;
+  buildingPhotoCount: number;
   roomCount: number;
   photoCount: number;
   videoCount: number;

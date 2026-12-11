@@ -1,6 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { requireAdminApi } from '@/lib/admin-auth';
-import { buildAllZipSpec, buildPgZipSpec, buildRoomZipSpec } from '@/lib/services/collection-export';
+import {
+  buildAllZipSpec,
+  buildBuildingPhotosZipSpec,
+  buildPgZipSpec,
+  buildRoomZipSpec,
+} from '@/lib/services/collection-export';
 import {
   createSignedMediaBatchUrls,
   listAllSubmissionsAdmin,
@@ -15,6 +20,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   const roomId = req.nextUrl.searchParams.get('roomId');
+  const scope = req.nextUrl.searchParams.get('scope');
   const photosOnly = req.nextUrl.searchParams.get('photosOnly') === '1';
   if (id !== 'all' && !uuidSchema.safeParse(id).success) {
     return NextResponse.json({ error: 'Invalid PG id.' }, { status: 400 });
@@ -36,6 +42,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       const room = pg.rooms.find((r) => r.id === roomId);
       if (!room) return NextResponse.json({ error: 'Room not found.' }, { status: 404 });
       spec = buildRoomZipSpec(pg, room, { photosOnly });
+    } else if (scope === 'building') {
+      spec = buildBuildingPhotosZipSpec(pg);
     } else {
       spec = buildPgZipSpec(pg);
     }
